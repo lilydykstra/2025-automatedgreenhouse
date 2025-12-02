@@ -1,0 +1,163 @@
+#include <Wire.h>
+#include <DHT.h>
+#include <BH1750.h>
+#include <LiquidCrystal_I2C.h>
+
+#define DHTPIN 3
+#define DHTTYPE DHT11
+#define pumpPin 7   
+#define sensorPin A0  // moisture sensor
+const int potPin = A1;     // potentiometer pin
+#define FAN 4
+
+BH1750 lightMeter;
+DHT dht(DHTPIN, DHTTYPE);
+LiquidCrystal_I2C lcd(0x27, 16, 2); // I2C address 0x27, 16 column and 2 rows
+
+int ledPin = 2;
+int dryThreshold = 30;
+int humidityThreshold = 0; // Default humidity threshold
+int lastPotValue = 1; // Track pot changes
+unsigned long lastPotChangeTime = 0;
+bool showPotValue = false;
+
+
+int outputValue = 0;
+
+void readSensor();
+
+void bh1750() {
+    float lux = lightMeter.readLightLevel();
+    Serial.print("Light:");
+    Serial.print(lux);
+    Serial.println("lx");
+
+    if (lux > 8) {
+        digitalWrite(ledPin, LOW);
+    } else {
+        digitalWrite(ledPin, HIGH);
+    }
+}
+
+void fan() {
+    float h = dht.readHumidity();
+    
+    // Use the pot-controlled threshold
+    if (h < humidityThreshold) {
+        digitalWrite(FAN, LOW);
+        Serial.println("Fan OFF");
+    } else {
+        digitalWrite(FAN, HIGH);
+        Serial.println("Fan ON ");
+    }
+}
+
+void readSensor() {
+  Serial.print(" moisture value:");
+  
+  outputValue = map(analogRead(sensorPin), 0, 1023, 255, 0);
+  Serial.println(outputValue);
+  return outputValue;
+}
+
+void setup() {
+    lcd.init();           // Initialize I2C LCD
+    lcd.backlight();      // Turn on backlight
+    lcd.setCursor(0,0);
+    Serial.begin(9600);
+    pinMode(pumpPin, OUTPUT);
+    pinMode(ledPin, OUTPUT);
+    pinMode(FAN, OUTPUT);
+    pinMode(potPin, INPUT);
+    Wire.begin();
+    dht.begin();
+    lightMeter.begin();
+    Serial.println(F("BH1750 Test begin"));
+}
+
+void loop() {
+
+    readSensor();
+    // Read potentiometer and map to humidity range (10-90%)
+    int potValue = analogRead(potPin);
+    humidityThreshold = map(potValue, 0, 1024, 5, 90);
+    
+    // Detect pot changes
+    if (abs(humidityThreshold - lastPotValue) > 2) {
+         lastPotValue = humidityThreshold;
+         lastPotChangeTime = millis();
+         showPotValue = true;
+    }
+    
+    // // Stop showing pot value after 3 seconds
+    if (showPotValue && (millis() - lastPotChangeTime > 3000)) {
+        showPotValue = false;
+     }
+
+    float h = dht.readHumidity();
+    float lux = lightMeter.readLightLevel();
+    float f = dht.readTemperature(true);
+    float t = dht.readTemperature();
+
+    if (isnan(h) || isnan(t) || isnan(f)) {
+        Serial.println(F("Failed to read from DHT sensor!"));
+        return;
+    }
+
+    Serial.print(F("Humidity: "));
+    Serial.print(h);
+    Serial.print(F("%  Temperature: "));
+    Serial.print(t);
+    Serial.print(F("°C "));
+    Serial.print(f);
+    Serial.print(F("°F  Threshold: "));
+    Serial.print(humidityThreshold);
+    Serial.println(F("%"));
+
+    // Display pot value if recently changed
+    if (showPotValue) {
+        lcd.clear();
+        lcd.setCursor(0,0);
+        lcd.print("Humidity Thresh:");
+        lcd.setCursor(0,1);
+        lcd.print(humidityThreshold);
+        lcd.print("%");
+        delay(200);
+    } else {
+        // Normal rotation through sensor stats
+        lcd.clear();
+        lcd.setCursor(0,0);
+        lcd.print("Light:");
+        lcd.print(lux);
+        lcd.print("lx");
+        lcd.setCursor(0,1);
+        lcd.print("Humidity:");
+        lcd.print(h);
+        lcd.print("%");
+        delay(4000);
+        
+        lcd.clear();
+        lcd.setCursor(0,0);
+        lcd.print("Temp:");
+        lcd.print(f);
+        lcd.print("F");
+        lcd.setCursor(0,1);
+        lcd.print("Moisture:");
+        lcd.print(outputValue);
+        delay(4000);
+    }
+
+
+    
+    // Pump control logic
+    if (outputValue > dryThreshold) {
+        digitalWrite(pumpPin, HIGH);
+        Serial.println("Pump ON");
+    } else {
+        digitalWrite(pumpPin, LOW);   
+        Serial.println("Pump OFF");
+    }
+
+    bh1750();
+    fan();
+}
